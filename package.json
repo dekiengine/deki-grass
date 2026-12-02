@@ -1,0 +1,29 @@
+{
+  "id": "deki-grass",
+  "displayName": "Grass",
+  "minEngine": "0.40.0",
+  "tags": [
+    "transform_3d"
+  ],
+  "buildDefine": "DEKI_PACKAGE_GRASS",
+  "capabilityDefines": [
+    "opengl"
+  ],
+  "requires": [
+    "deki-rendering",
+    "deki-3d",
+    "deki-terrain"
+  ],
+  "features": [
+    {
+      "id": "grass",
+      "displayName": "Grass",
+      "buildDefine": "DEKI_FEATURE_GRASS",
+      "defaultEnabled": true,
+      "componentTypes": [
+        "GrassComponent"
+      ]
+    }
+  ],
+  "dependencies": {}
+}
