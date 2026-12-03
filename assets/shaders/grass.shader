@@ -11,7 +11,8 @@
 // GrassPixel only lays the haze over. Blades as Ghost of Tsushima's
 // (Wohllaib, GDC 2021) as far as a few corners allow: pointed, the ground's
 // colour at the root, leaning out of the tuft, each its own shade, now and
-// then a dry one.
+// then a dry one. Its colours are half (16-bit where the GPU has it); where a
+// blade stands is float.
 //
 // What GrassComponent gives it:
 //
@@ -134,8 +135,8 @@ float Left(float standing, float place)
 Blade GrassVertex(VertexIn v)
 {
     Blade o;
-    o.colour = float3(0.0, 0.0, 0.0);
-    o.haze = float4(0.0, 0.0, 0.0, 0.0);
+    o.colour = half3(0.0, 0.0, 0.0);
+    o.haze = half4(0.0, 0.0, 0.0, 0.0);
 
     const int ring = (int)(v.position.y + 0.5);
     const float fine = uParams.x;   // the nearest ring's cell
@@ -247,8 +248,8 @@ Blade GrassVertex(VertexIn v)
     const float spread = kept >= 2.0 ? kRingCells[2] : (kept >= 1.0 ? kRingCells[1] : kRingCells[0]);
     const float r1 = ByteOf(bladeBits.x, 0u);
     const float angle = (blade + r1 * 0.6) * kGoldenAngle + queue * kTwoPi;
-    const float3 out = float3(cos(angle), 0.0, sin(angle));
-    const float2 stands = base + out.xz * (fine * spread * 0.55 * sqrt(r1));
+    const float3 outward = float3(cos(angle), 0.0, sin(angle));
+    const float2 stands = base + outward.xz * (fine * spread * 0.55 * sqrt(r1));
 
     // The ground where the blade stands, not the tuft's middle: a far tuft
     // spreads its blades up to a metre, and from the middle a blade at a
@@ -289,7 +290,7 @@ Blade GrassVertex(VertexIn v)
     // the rest the blades'. One read, from the half its corner needs.
     const float edgeTexel = 0.5 / 512.0;  // GrassComponent.cpp's kField
     const float2 colourAt = float2(clamp(at.x, edgeTexel, 1.0 - edgeTexel) * 0.5 + upper * 0.5, at.y);
-    const float3 ground = uTexture2.SampleLevel(uTexture2Sampler, colourAt, 0.0).rgb;
+    const half3 ground = half3(uTexture2.SampleLevel(uTexture2Sampler, colourAt, 0.0).rgb);
     // Towards the radius blades go as a thinned out one does, so none pops.
     const float fade = 1.0 - smoothstep(radius * 0.7, radius, d);
     // Eased at both ends: the eye catches a change that starts or stops
@@ -350,7 +351,7 @@ Blade GrassVertex(VertexIn v)
     const float bend = up * along * tall;
     const float lean = 0.15 + 0.35 * r3;
     float3 position = root + float3(0.0, up * tall * (1.0 - 0.3 * along * (sway + lean * 0.5)), 0.0) +
-                      across * (sideOf * halfWidth * wide * (1.0 - up * along)) + out * (bend * lean) +
+                      across * (sideOf * halfWidth * wide * (1.0 - up * along)) + outward * (bend * lean) +
                       float3(windWay.x, 0.0, windWay.y) * (bend * sway * 1.2);
 
     o.clip = mul(uMvp, float4(position, 1.0));
@@ -359,14 +360,14 @@ Blade GrassVertex(VertexIn v)
     // Lit at the corner: a root as the ground is, straight up; a tip from a
     // normal leaning up and out of the tuft, so the field takes the light as
     // a soft carpet does.
-    const float3 leaning = normalize(float3(0.0, 0.85, 0.0) + out * 0.3 + float3(windWay.x, 0.0, windWay.y) * (0.3 * sway));
+    const float3 leaning = normalize(float3(0.0, 0.85, 0.0) + outward * 0.3 + float3(windWay.x, 0.0, windWay.y) * (0.3 * sway));
     // One that is coming is lit as the ground is, as it is coloured.
     const float3 normal = up > 0.5 ? normalize(lerp(float3(0.0, 1.0, 0.0), leaning, coming)) : float3(0.0, 1.0, 0.0);
     // Shadows and the clouds' shade as the ground under the blade has them:
     // read once a corner at the root, a little above it, so the whole blade
     // and the ground round it are in or out of a shadow together.
-    float3 light = float3(1.0, 1.0, 1.0);
-    float3 sunlight = float3(0.0, 0.0, 0.0);
+    half3 light = half3(1.0, 1.0, 1.0);
+    half3 sunlight = half3(0.0, 0.0, 0.0);
     if (uShading != 0)
     {
         float3 open, sun, shaded0, shaded1;
@@ -374,28 +375,30 @@ Blade GrassVertex(VertexIn v)
         const float3 rootWorld = root + origin + float3(0.0, 0.1, 0.0);
         const float clouds = CloudShadeAt(rootWorld);
         const float2 reach = ShadowsAtUnder(clouds, shaded0, shaded1, rootWorld);
-        sunlight = sun * clouds + shaded0 * reach.x + shaded1 * reach.y;
-        light = min(open + sunlight, 2.0);
+        sunlight = half3(sun * clouds + shaded0 * reach.x + shaded1 * reach.y);
+        light = min(half3(open) + sunlight, half(2.0));
     }
 
     // The ground's colour at the root, a little darker where the blades
     // shade it, and bright, a little yellow, at the tip; each tip its own
     // shade, one in twenty dry. Where a wave bends the blades their tips
     // catch the sun and the wave shows as a lighter band, as a field's does.
-    const float3 tipColour = lerp(ground * 1.35, float3(0.78, 0.86, 0.36) * dot(ground, float3(0.4, 0.5, 0.1)) * 1.9, 0.35);
-    const float shade = (0.86 + 0.16 * clumpShade + 0.12 * r2) * (up > 0.75 ? 1.0 : kMiddleShade);
-    float3 colour = upper > 0.5 ? lerp(tipColour * shade, ground, intoGround) : ground * 0.9;
-    const float dry = step(0.95, r3) * up;
-    colour = lerp(colour, float3(0.66, 0.6, 0.34) * 1.1, dry * 0.7);
+    // Colours in half, the place in float.
+    const half3 tipColour = lerp(ground * half(1.35),
+                                 half3(0.78, 0.86, 0.36) * (dot(ground, half3(0.4, 0.5, 0.1)) * half(1.9)), half(0.35));
+    const half shade = half((0.86 + 0.16 * clumpShade + 0.12 * r2) * (up > 0.75 ? 1.0 : kMiddleShade));
+    half3 colour = upper > 0.5 ? lerp(tipColour * shade, ground, half(intoGround)) : ground * half(0.9);
+    const half dry = half(step(0.95, r3) * up);
+    colour = lerp(colour, half3(0.726, 0.66, 0.374), dry * half(0.7));
     if (snow > 0.0)
     {
         // The root white with the snow round it, as terrain.shader's ground
         // is (SnowOn on level ground); the tips stay green in light snow and
         // whiten only as it deepens.
-        const float settled = up > 0.5 ? saturate(snow * 1.2) * 0.6 : saturate(snow * 4.0);
-        colour = lerp(colour, uSnowWhite, settled * uWeather.w);
+        const half settled = half((up > 0.5 ? saturate(snow * 1.2) * 0.6 : saturate(snow * 4.0)) * uWeather.w);
+        colour = lerp(colour, half3(uSnowWhite), settled);
     }
-    o.colour = colour * light + tipColour * sunlight * (up * up * gust * 0.35 * uColor.b);
+    o.colour = colour * light + tipColour * sunlight * half(up * up * gust * 0.35 * uColor.b);
 
     // The haze between the eye and the corner, as on every mesh.
     if (uHazed != 0 && uHaze.a > 0.0)
@@ -403,20 +406,20 @@ Blade GrassVertex(VertexIn v)
         const float3 sight = world - uEye;
         const float distance = length(sight);
         const float amount = 1.0 - exp(-uHaze.a * distance);
-        float sunward = saturate(dot(sight, uHazeToward) / max(distance, 1e-6));
+        half sunward = half(saturate(dot(sight, uHazeToward) / max(distance, 1e-6)));
         sunward *= sunward;
         sunward *= sunward;
-        o.haze = float4(lerp(uHaze.rgb, uHazeSun, sunward) * amount, amount);
+        o.haze = half4(lerp(half3(uHaze.rgb), half3(uHazeSun), sunward) * half(amount), half(amount));
     }
     return o;
 }
 
 float4 GrassPixel(Blade i)
 {
-    float3 seen = i.colour * (1.0 - i.haze.a) + i.haze.rgb;
+    half3 seen = i.colour * (half(1.0) - i.haze.a) + i.haze.rgb;
     if (uGraded != 0)
     {
-        seen = seen * uGrade.a + (dot(seen, uGrade.rgb) + uGradeLift);
+        seen = seen * half(uGrade.a) + (dot(seen, half3(uGrade.rgb)) + half(uGradeLift));
     }
     return float4(seen, 1.0);
 }

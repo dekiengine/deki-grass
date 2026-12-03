@@ -31,11 +31,12 @@ struct VertexIn
 
 // What GrassVertex hands GrassPixel: the corner's colour already lit, and the
 // haze between the eye and it (its colour times how much, and how much).
+// Colours, so half (deki-3d's MeshShaderUse.cpp says which are).
 struct Blade
 {
     float4 clip : SV_Position;
-    [[vk::location(0)]] float3 colour : TEXCOORD0;
-    [[vk::location(1)]] float4 haze : TEXCOORD1;
+    [[vk::location(0)]] half3 colour : TEXCOORD0;
+    [[vk::location(1)]] half4 haze : TEXCOORD1;
 };
 )";
 
