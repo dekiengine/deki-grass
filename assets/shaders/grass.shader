@@ -135,8 +135,8 @@ float Left(float standing, float place)
 Blade GrassVertex(VertexIn v)
 {
     Blade o;
-    o.colour = half3(0.0, 0.0, 0.0);
-    o.haze = half4(0.0, 0.0, 0.0, 0.0);
+    o.colour = half3(0.0h, 0.0h, 0.0h);
+    o.haze = half4(0.0h, 0.0h, 0.0h, 0.0h);
 
     const int ring = (int)(v.position.y + 0.5);
     const float fine = uParams.x;   // the nearest ring's cell
@@ -366,8 +366,8 @@ Blade GrassVertex(VertexIn v)
     // Shadows and the clouds' shade as the ground under the blade has them:
     // read once a corner at the root, a little above it, so the whole blade
     // and the ground round it are in or out of a shadow together.
-    half3 light = half3(1.0, 1.0, 1.0);
-    half3 sunlight = half3(0.0, 0.0, 0.0);
+    half3 light = half3(1.0h, 1.0h, 1.0h);
+    half3 sunlight = half3(0.0h, 0.0h, 0.0h);
     if (uShading != 0)
     {
         float3 open, sun, shaded0, shaded1;
@@ -385,11 +385,11 @@ Blade GrassVertex(VertexIn v)
     // catch the sun and the wave shows as a lighter band, as a field's does.
     // Colours in half, the place in float.
     const half3 tipColour = lerp(ground * half(1.35),
-                                 half3(0.78, 0.86, 0.36) * (dot(ground, half3(0.4, 0.5, 0.1)) * half(1.9)), half(0.35));
+                                 half3(0.78h, 0.86h, 0.36h) * (dot(ground, half3(0.4h, 0.5h, 0.1h)) * half(1.9)), half(0.35));
     const half shade = half((0.86 + 0.16 * clumpShade + 0.12 * r2) * (up > 0.75 ? 1.0 : kMiddleShade));
     half3 colour = upper > 0.5 ? lerp(tipColour * shade, ground, half(intoGround)) : ground * half(0.9);
     const half dry = half(step(0.95, r3) * up);
-    colour = lerp(colour, half3(0.726, 0.66, 0.374), dry * half(0.7));
+    colour = lerp(colour, half3(0.726h, 0.66h, 0.374h), dry * half(0.7));
     if (snow > 0.0)
     {
         // The root white with the snow round it, as terrain.shader's ground
