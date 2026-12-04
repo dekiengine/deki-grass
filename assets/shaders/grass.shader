@@ -401,11 +401,11 @@ Blade GrassVertex(VertexIn v)
     o.colour = colour * light + tipColour * sunlight * half(up * up * gust * 0.35 * uColor.b);
 
     // The haze between the eye and the corner, as on every mesh.
-    if (uHazed != 0 && uHaze.a > 0.0)
+    if (uHazed != 0 && (uHaze.a > 0.0 || uFog.x > 0.0))
     {
         const float3 sight = world - uEye;
         const float distance = length(sight);
-        const float amount = 1.0 - exp(-uHaze.a * distance);
+        const float amount = HazeAmount(world);
         half sunward = half(saturate(dot(sight, uHazeToward) / max(distance, 1e-6)));
         sunward *= sunward;
         sunward *= sunward;
@@ -419,7 +419,7 @@ float4 GrassPixel(Blade i)
     half3 seen = i.colour * (half(1.0) - i.haze.a) + i.haze.rgb;
     if (uGraded != 0)
     {
-        seen = seen * half(uGrade.a) + (dot(seen, half3(uGrade.rgb)) + half(uGradeLift));
+        seen = Graded(seen);
     }
     return float4(seen, 1.0);
 }
