@@ -1,0 +1,23 @@
+{
+    "3D": "3D",
+    "A mask painted on the Terrain that also has to be painted for grass to grow, by its name. Empty for none.": "草が生えるには、そこにも塗られている必要がある地形のマスクを名前で指定します。空欄でなし。",
+    "Blades": "葉の本数",
+    "Blades a tuft.": "1 株あたりの草の葉の本数です。",
+    "Grass Component": "草コンポーネント",
+    "Grass round the camera on the Terrain, every blade solid. Put it on a child of the Terrain with a Mesh.": "カメラのまわりの地形に草を生やします。葉は 1 本ずつ立体です。メッシュを持つ、地形の子オブジェクトに付けてください。",
+    "Height": "高さ",
+    "How far from the camera grass grows, in metres. Beyond it the ground's own colour carries on.": "カメラからどこまで草が生えるか (メートル) です。その先は地面自体の色が続きます。",
+    "How hard the wind bends the blades, 0 to 1. The Sky's Wind Direction says which way.": "風が草の葉をどれだけ強く曲げるか、0 から 1 です。向きは空の「風向き」で決まります。",
+    "How tall the blades are, in metres. Each is a little taller or shorter than this.": "草の葉の高さ (メートル) です。1 本ずつ、これより少し高かったり低かったりします。",
+    "How wide a blade is at its widest, in metres.": "草の葉の最も広い所の幅 (メートル) です。",
+    "Layer": "レイヤー",
+    "Mask": "マスク",
+    "Metres between tufts close to the camera; further out they are further apart. Smaller is denser and costs more.": "カメラ近くでの株と株の間隔 (メートル) です。遠くほど間隔が広がります。小さいほど密になり、コストが上がります。",
+    "Radius": "半径",
+    "Shader": "シェーダー",
+    "Spacing": "間隔",
+    "The ground layer grass grows on, by its place in the Terrain's layers (the first is 0). -1 grows it on all ground.": "草が生える地面のレイヤーです。地形のレイヤーの順番で指定します (最初が 0)。-1 ですべての地面に生えます。",
+    "The shader that stands the blades and colours them: this package's shaders/grass.shader, or your own copy.": "草の葉を立てて色を付けるシェーダーです。このパッケージの shaders/grass.shader か、自分のコピーです。",
+    "Width": "幅",
+    "Wind": "風"
+}

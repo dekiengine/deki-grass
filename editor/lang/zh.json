@@ -1,0 +1,23 @@
+{
+    "3D": "3D",
+    "A mask painted on the Terrain that also has to be painted for grass to grow, by its name. Empty for none.": "按名称指定地形上绘制的掩码，草只在该掩码也被绘制的地方生长。留空表示不使用。",
+    "Blades": "草叶数",
+    "Blades a tuft.": "每丛的草叶数。",
+    "Grass Component": "草组件",
+    "Grass round the camera on the Terrain, every blade solid. Put it on a child of the Terrain with a Mesh.": "在相机周围的地形上生成草，每片草叶都是实体。把它放在地形的一个带网格的子对象上。",
+    "Height": "高度",
+    "How far from the camera grass grows, in metres. Beyond it the ground's own colour carries on.": "草在离相机多远的范围内生长，单位为米。更远处延续地面本身的颜色。",
+    "How hard the wind bends the blades, 0 to 1. The Sky's Wind Direction says which way.": "风吹弯草叶的强度，0 到 1。方向由天空的“风向”决定。",
+    "How tall the blades are, in metres. Each is a little taller or shorter than this.": "草叶的高度，单位为米。每片会比这个值稍高或稍矮。",
+    "How wide a blade is at its widest, in metres.": "草叶最宽处的宽度，单位为米。",
+    "Layer": "层",
+    "Mask": "掩码",
+    "Metres between tufts close to the camera; further out they are further apart. Smaller is denser and costs more.": "靠近相机处草丛之间的距离，单位为米；越远间距越大。越小越密，开销也越大。",
+    "Radius": "半径",
+    "Shader": "着色器",
+    "Spacing": "间距",
+    "The ground layer grass grows on, by its place in the Terrain's layers (the first is 0). -1 grows it on all ground.": "草生长的地面层，按其在地形各层中的位置指定（第一个为 0）。-1 表示在所有地面上生长。",
+    "The shader that stands the blades and colours them: this package's shaders/grass.shader, or your own copy.": "立起草叶并为其上色的着色器：本包的 shaders/grass.shader，或你自己的副本。",
+    "Width": "宽度",
+    "Wind": "风"
+}

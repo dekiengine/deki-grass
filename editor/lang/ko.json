@@ -1,0 +1,23 @@
+{
+    "3D": "3D",
+    "A mask painted on the Terrain that also has to be painted for grass to grow, by its name. Empty for none.": "풀이 자라려면 그곳에 함께 칠해져 있어야 하는 지형 마스크를 이름으로 지정합니다. 비우면 없음.",
+    "Blades": "풀잎 수",
+    "Blades a tuft.": "한 포기당 풀잎 수입니다.",
+    "Grass Component": "풀 컴포넌트",
+    "Grass round the camera on the Terrain, every blade solid. Put it on a child of the Terrain with a Mesh.": "카메라 주변 지형에 풀을 자라게 합니다. 풀잎 하나하나가 입체입니다. 메시가 있는 지형의 자식 오브젝트에 붙이세요.",
+    "Height": "높이",
+    "How far from the camera grass grows, in metres. Beyond it the ground's own colour carries on.": "카메라에서 풀이 자라는 거리(미터)입니다. 그 너머는 땅 자체의 색이 이어집니다.",
+    "How hard the wind bends the blades, 0 to 1. The Sky's Wind Direction says which way.": "바람이 풀잎을 휘게 하는 세기로, 0에서 1입니다. 방향은 하늘의 '바람 방향'이 정합니다.",
+    "How tall the blades are, in metres. Each is a little taller or shorter than this.": "풀잎의 높이(미터)입니다. 하나하나가 이보다 조금 크거나 작습니다.",
+    "How wide a blade is at its widest, in metres.": "풀잎의 가장 넓은 곳의 너비(미터)입니다.",
+    "Layer": "레이어",
+    "Mask": "마스크",
+    "Metres between tufts close to the camera; further out they are further apart. Smaller is denser and costs more.": "카메라 가까이에서 포기 사이의 간격(미터)입니다. 멀수록 간격이 넓어집니다. 작을수록 빽빽해지고 비용이 커집니다.",
+    "Radius": "반지름",
+    "Shader": "셰이더",
+    "Spacing": "간격",
+    "The ground layer grass grows on, by its place in the Terrain's layers (the first is 0). -1 grows it on all ground.": "풀이 자라는 땅 레이어로, 지형 레이어에서의 순서로 지정합니다(첫 번째가 0). -1이면 모든 땅에 자랍니다.",
+    "The shader that stands the blades and colours them: this package's shaders/grass.shader, or your own copy.": "풀잎을 세우고 색을 입히는 셰이더입니다. 이 패키지의 shaders/grass.shader나 직접 만든 사본입니다.",
+    "Width": "너비",
+    "Wind": "바람"
+}
