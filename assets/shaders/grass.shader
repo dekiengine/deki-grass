@@ -384,8 +384,8 @@ Blade GrassVertex(VertexIn v)
     // shade, one in twenty dry. Where a wave bends the blades their tips
     // catch the sun and the wave shows as a lighter band, as a field's does.
     // Colours in half, the place in float.
-    const half3 tipColour = lerp(ground * half(1.35),
-                                 half3(0.78h, 0.86h, 0.36h) * (dot(ground, half3(0.4h, 0.5h, 0.1h)) * half(1.9)), half(0.35));
+    const half3 tipColour = lerp(ground * half(1.2),
+                                 half3(0.7h, 0.86h, 0.34h) * (dot(ground, half3(0.4h, 0.5h, 0.1h)) * half(1.6)), half(0.35));
     const half shade = half((0.86 + 0.16 * clumpShade + 0.12 * r2) * (up > 0.75 ? 1.0 : kMiddleShade));
     half3 colour = upper > 0.5 ? lerp(tipColour * shade, ground, half(intoGround)) : ground * half(0.9);
     const half dry = half(step(0.95, r3) * up);
