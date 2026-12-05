@@ -25,11 +25,12 @@ namespace DekiGrass
 /// picture is cut out, so a GPU that skips what a solid surface hides (as a
 /// handheld's does) draws a meadow as cheaply as any mesh of its size.
 ///
-/// The CPU makes the blades once, in rings round the camera: close ones dense
-/// and fine, far ones fewer and broader. Each ring is cut into blocks, and
-/// of the blocks the camera sees only the tufts that stand are drawn (most do
-/// not at any one time: thinned out with distance, or where no grass grows).
-/// The GPU stands every blade on the ground where it is in the world, grown
+/// The CPU lays out the tufts once, in rings round the camera: close ones
+/// dense and fine, far ones fewer and broader. Each ring is cut into blocks,
+/// and of the blocks the camera sees only the tufts that stand and are in
+/// view are handed to the GPU (most are not at any one time: thinned out
+/// with distance, where no grass grows, or off to a side), three numbers a
+/// corner. The GPU stands every blade on the ground where it is in the world, grown
 /// where the ground shows the Terrain's chosen layer (and its mask is
 /// painted), coloured by the ground under it and bent by the wind, so grass
 /// stays where it is as the camera moves. Near the rings' edge blades shrink
@@ -102,9 +103,9 @@ public:
     uint32_t TriangleCount() const { return m_IndexCount / 3; }
 
 private:
-    /// A square of one ring's cells, round the camera's cell: its tufts,
-    /// their run of indices, and the cells it covers (the tufts', not the
-    /// square's).
+    /// A square of one ring's cells, round the camera's cell: its tufts and
+    /// the cells it covers (the tufts', not the square's). And, of a block
+    /// the view sees, how low and how high its ground and blades reach.
     struct Block
     {
         int32_t ring = 0;
@@ -112,55 +113,46 @@ private:
         int32_t i1 = 0;
         int32_t j0 = 0;
         int32_t j1 = 0;
-        uint32_t firstIndex = 0;
-        uint32_t indexCount = 0;
         uint32_t firstTuft = 0;
         uint32_t tuftCount = 0;
+        float low = 0.0f;
+        float high = 0.0f;
     };
 
-    /// A tuft of the mesh: its cell in its ring, round the camera's, and its
-    /// blades' corners in m_Vertices, one blade after another.
+    /// A tuft of a ring: its cell in the ring's grid, round the camera's.
     struct Tuft
     {
         int16_t i = 0;
         int16_t j = 0;
         uint8_t ring = 0;
         uint8_t curved = 0;  // its blades have five corners
-        uint32_t firstVertex = 0;
     };
-
-    /// The most runs of blocks drawn: past it, a run takes the blocks
-    /// between it and the one before too.
-    static constexpr int kMostParts = 16;
 
     bool BuildMesh();
     bool BuildField(DekiTerrain::TerrainComponent& terrain);
     bool BuildNoise();
     void SetUpMesh();
     void FindSeenBlocks(const Deki3D::MeshView& view);
-    void ChooseParts();
-    bool ChooseStanding(const Deki3D::MeshView& view);
+    void ChooseStanding(const Deki3D::MeshView& view);
 
+    // What a view is handed: the corners of the tufts that stand in it, made
+    // anew for each (ChooseStanding). Without a revision, as it changes every
+    // frame; so a corner is as small as can be, three numbers.
     Deki3D::Mesh3D m_Mesh;
     Deki3D::Submesh3D m_Part;
-    // The runs of blocks the view sees, this frame.
-    Deki3D::Submesh3D m_Seen[kMostParts];
+    Deki::Buffer<Deki::Vector3> m_Corners;
+    Deki::Buffer<uint8_t> m_Indices;  // 16-bit while the corners fit, else 32-bit
+    Deki::Buffer<uint8_t> m_Kinds;    // each standing tuft's ring and whether it is curved, for its indices
     Deki::Buffer<Block> m_Blocks;
-    // The blocks the view sees, this frame, in the mesh's order.
+    // The blocks the view sees, this frame, in the rings' order.
     Deki::Buffer<uint32_t> m_SeenBlocks;
     uint32_t m_SeenCount = 0;
     Deki::Buffer<Tuft> m_Tufts;
     int m_BladesOf[3] = { 1, 1, 1 };  // blades a tuft, in each ring
-    // The tufts that stand in the blocks the view sees, this frame: their
-    // corners, copied out of the mesh. Without a revision, as it changes
-    // every frame.
-    Deki3D::Mesh3D m_Standing;
-    Deki3D::Submesh3D m_StandingPart;
-    Deki::Buffer<Deki3D::VertexPNTC> m_StandingVertices;
-    Deki::Buffer<uint32_t> m_StandingIndices;
+    // How far past where it stands a blade of each ring reaches: its tip's
+    // lean and its width.
+    float m_Past[3] = { 0.0f, 0.0f, 0.0f };
     Deki3D::Material3D m_Material;
-    Deki::Buffer<Deki3D::VertexPNTC> m_Vertices;
-    Deki::Buffer<uint32_t> m_Indices;
     uint32_t m_IndexCount = 0;
     uint32_t m_Blades = 0;
     uint64_t m_MeshKey = 0;

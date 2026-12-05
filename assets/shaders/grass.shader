@@ -1,11 +1,11 @@
 // The grass of deki-grass: every blade a solid shape, no picture cut out.
 //
-// The mesh holds the blades of three rings of tufts round the camera, once.
-// GrassVertex stands each tuft on the ground where it is in the world: the
-// camera's cell plus the tuft's place in its ring, a little off the cell's
-// middle by a hash of the world cell, so a tuft stays where it is as the
-// camera moves. A further ring draws some of the nearer ring's tufts, the
-// same ones, so the grass thins out with distance and never changes. It
+// The mesh holds the blades of the tufts that stand in view, of three rings
+// round the camera (GrassStand.h). GrassVertex stands each tuft on the ground
+// where it is in the world: in its cell, a little off the cell's middle by a
+// hash of the cell, so a tuft stays where it is as the camera moves. A
+// further ring draws some of the nearer ring's tufts, the same ones, so the
+// grass thins out with distance and never changes. It
 // grows where the ground's picture says, takes the ground's colour, bends
 // with the wind and is lit and shadowed at its corners;
 // GrassPixel only lays the haze over. Blades as Ghost of Tsushima's
@@ -16,12 +16,15 @@
 //
 // What GrassComponent gives it:
 //
-//   position     the tuft's cell, relative to the camera's (x, z), and its ring (y)
-//   normal       the ground: its side, its lowest height and its range of heights
-//   uv           which blade of the tuft (x) and which corner of the blade (y):
-//                0, 1 the base, 2, 3 the middle (close to the camera only),
-//                4 the tip
+//   position     the tuft's cell in the world, on the nearest ring's grid (x,
+//                z), and the corner (y, GrassStand.h's CornerOf): the ring
+//                that draws it, how far out its tuft is kept, which blade of
+//                the tuft and which corner of the blade: 0, 1 the base, 2, 3
+//                the middle (close to the camera only), 4 the tip
+//   normal       the ground: its side, its lowest height and its range of
+//                heights (the same at every corner)
 //   color        red, green, blue: the blades a tuft in each ring, as bytes
+//                (the same at every corner)
 //   uTexture1    the ground: height in red and green (high and low byte), where
 //                grass grows in blue
 //   uTexture2    twice as wide: the ground's own colour on the left, the
@@ -38,7 +41,7 @@
 //
 // The object should sit at the Terrain's origin, unturned and unscaled.
 
-static const float kRingCells[3] = { 1.0, 2.0, 6.0 };      // GrassComponent.cpp's kRingCells
+static const float kRingCells[3] = { 1.0, 2.0, 6.0 };      // GrassStand.h's kRingCells
 static const float kAllStand = 0.08;                        // and kAllStand
 // How much wider and taller than near ones the blades of the sparsest tufts
 // are (the furthest ring's), so fewer tufts further out cover the ground;
@@ -106,24 +109,6 @@ float2 HalvesOf(uint bits)
     return (float2(float(bits & 65535u), float(bits >> 16u)) + 0.5) * (1.0 / 65536.0);
 }
 
-// Which of a cell's finer cells, `across` x `across` of them, keeps its tuft
-// in the ring further out: one by a hash of the cell, the same every frame.
-float2 Keeper(float2 cell, float level, float across)
-{
-    const uint2 bits = Pcg2(uint2(int2(cell)) + uint2(uint(level * 7919.0), uint(level * 104729.0)));
-    return floor(HalvesOf(bits.x) * (across - 0.001));
-}
-
-// Whether `cell` is the keeper of the cell it lies in, `across` times
-// coarser.
-bool Keeps(float2 cell, float level, float across)
-{
-    const float2 parent = floor(cell / across);
-    const float2 keeper = Keeper(parent, level, across);
-    const float2 own = cell - parent * across;
-    return keeper.x == own.x && keeper.y == own.y;
-}
-
 // How much is left of a tuft or blade that stands while more than `place` of
 // the tufts do (0: always): all of it while many more stand, none once
 // fewer do, shrinking into the ground between.
@@ -138,39 +123,25 @@ Blade GrassVertex(VertexIn v)
     o.colour = half3(0.0h, 0.0h, 0.0h);
     o.haze = half4(0.0h, 0.0h, 0.0h, 0.0h);
 
-    const int ring = (int)(v.position.y + 0.5);
+    // The corner (GrassStand.h's CornerOf): the ring that draws it, how
+    // many rings' edges its tuft carries on past (`kept`, 2: out to the
+    // radius), which blade of the tuft and which corner of the blade.
+    const uint corner = uint(v.position.y + 0.5);
+    const int ring = int(corner & 3u);
+    const float kept = float((corner >> 2u) & 3u);
+    const float blade = float((corner >> 4u) & 15u);
+    const float role = float(corner >> 8u);
     const float fine = uParams.x;   // the nearest ring's cell
     const float radius = uParams.y;
     const float3 origin = float3(uModel[0][3], uModel[1][3], uModel[2][3]);
     const float2 eye = uEye.xz - origin.xz;
 
-    // The tuft, on the nearest ring's grid of cells in the world. A cell of
-    // a further ring holds whole cells of the ring before it and draws the
-    // tuft of one of them (Keeper), so a far tuft is one that stood there
-    // close up, with the same blades: walking on, the grass thins out or
-    // fills in, and never moves. `kept`: how many rings' edges the tuft
-    // carries on past (2: out to the radius).
-    const float across1 = kRingCells[1] / kRingCells[0];
-    const float across2 = kRingCells[2] / kRingCells[1];
-    float2 cell = floor(eye / (fine * kRingCells[ring])) + v.position.xz;
-    float kept = 0.0;
-    if (ring == 2)
-    {
-        cell = cell * across2 + Keeper(cell, 2.0, across2);
-        kept = 2.0;
-    }
-    else if (ring == 1)
-    {
-        kept = Keeps(cell, 2.0, across2) ? 2.0 : 1.0;
-    }
-    if (ring >= 1)
-    {
-        cell = cell * across1 + Keeper(cell, 1.0, across1);
-    }
-    else if (Keeps(cell, 1.0, across1))
-    {
-        kept = Keeps(floor(cell / across1), 2.0, across2) ? 2.0 : 1.0;
-    }
+    // The tuft, by its cell on the nearest ring's grid in the world. A cell
+    // of a further ring holds whole cells of the ring before it and draws
+    // the tuft of one of them (GrassStand.cpp's Keeper), so a far tuft is
+    // one that stood there close up, with the same blades: walking on, the
+    // grass thins out or fills in, and never moves.
+    const float2 cell = v.position.xz;
     // The tuft's random numbers: where in its cell it stands, how tall its
     // blades are and the way they face (x, a byte each); its place in the
     // queue as grass thins out, and when its turn comes (y).
@@ -217,7 +188,6 @@ Blade GrassVertex(VertexIn v)
     // This blade of the tuft. A tuft has fewer blades further out (the
     // blades a tuft in each ring: red, green, blue); a blade it loses there
     // takes its place in the queue as the tufts that go there do.
-    const float blade = v.uv.x;
     const uint2 bladeBits = Pcg2(tuftBits + uint2(uint(blade) * 2654435769u, 0u));  // the blade's random numbers
     const float blades1 = floor(v.color.g * 255.0 + 0.5);
     const float blades2 = floor(v.color.b * 255.0 + 0.5);
@@ -269,12 +239,10 @@ Blade GrassVertex(VertexIn v)
     const float groundHeight = v.normal.y + (field.r * 65280.0 + field.g * 255.0) / 65535.0 * v.normal.z;
     const float3 foot = float3(stands.x, groundHeight, stands.y);
     const float r2 = ByteOf(bladeBits.x, 1u);
-    const float r3 = ByteOf(bladeBits.x, 2u);
     const float r4 = HalvesOf(bladeBits.y).x;
 
     // This corner of the blade: the root's two, the middle's two (a blade
     // close to the camera has them) or the tip.
-    const float role = v.uv.y;
     const float up = role > 3.5 ? 1.0 : (role > 1.5 ? kMiddle : 0.0);
     const float sideOf = role > 3.5 ? 0.0 : (role == 0.0 || role == 2.0 ? -1.0 : 1.0);
     const float halfWidth = 0.5;
@@ -302,8 +270,29 @@ Blade GrassVertex(VertexIn v)
     const float intoGround = max(smoothstep(radius * 0.45, radius * 0.95, d), 1.0 - coming);
 
     // Patches: the grass is taller in some places than others, in soft
-    // patches a few metres across, as a meadow is.
-    const float patch = uTexture3.SampleLevel(uTexture3Sampler, base * (1.0 / kNoiseRepeat), 0.0).r;
+    // patches a few metres across, as a meadow is. And the wind: gusts
+    // rolling across the field with the air, as far as it has moved
+    // (uWind.zw), from the noise fixed to the ground; smaller ones rolling
+    // through them; and a little flutter of each blade. A wind that turns
+    // changes only the way they roll. (Gusts laid along the wind turned with
+    // it about the world's middle: far from it, the whole field jumped as it
+    // turned.) Two reads, where waves of sines cost more. A root is neither
+    // tall nor bent, and most corners are roots: it reads none of the three.
+    const float r3 = ByteOf(bladeBits.x, 2u);
+    const float2 windWay = uColor.rg * 2.0 - 1.0;
+    float patch = 0.5;
+    float gust = 0.0;
+    float sway = 0.0;
+    if (up > 0.0)
+    {
+        patch = uTexture3.SampleLevel(uTexture3Sampler, base * (1.0 / kNoiseRepeat), 0.0).r;
+        const float2 air = base - uWind.zw;
+        const float wave = uTexture3.SampleLevel(uTexture3Sampler, air * (1.0 / kNoiseRepeat), 0.0).g;
+        const float2 shortAt = (air * kShortScale + kShortWay * (uTime * kShortSpeed)) * (1.0 / kNoiseRepeat);
+        const float wave2 = uTexture3.SampleLevel(uTexture3Sampler, shortAt, 0.0).b;
+        gust = wave * 0.75 + wave2 * 0.25;
+        sway = uColor.b * (0.15 + 0.85 * gust * gust) + 0.04 * sin(uTime * 3.7 + r3 * kTwoPi);
+    }
 
     // A tuft is a clump, as Ghost of Tsushima's grass is (Wohllaib, GDC
     // 2021): its blades face about the same way, each a little off it, and
@@ -335,19 +324,6 @@ Blade GrassVertex(VertexIn v)
     const float wide = uColor.a * 0.3 * ringWide * (0.8 + 0.4 * r3) * coming;
     const float3 root = foot;
 
-    // The wind: gusts rolling across the field with the air, as far as it
-    // has moved (uWind.zw), from the noise fixed to the ground; smaller ones
-    // rolling through them; and a little flutter of each blade. A wind that
-    // turns changes only the way they roll. (Gusts laid along the wind
-    // turned with it about the world's middle: far from it, the whole field
-    // jumped as it turned.) Two reads, where waves of sines cost more.
-    const float2 windWay = uColor.rg * 2.0 - 1.0;
-    const float2 air = base - uWind.zw;
-    const float wave = uTexture3.SampleLevel(uTexture3Sampler, air * (1.0 / kNoiseRepeat), 0.0).g;
-    const float2 shortAt = (air * kShortScale + kShortWay * (uTime * kShortSpeed)) * (1.0 / kNoiseRepeat);
-    const float wave2 = uTexture3.SampleLevel(uTexture3Sampler, shortAt, 0.0).b;
-    const float gust = wave * 0.75 + wave2 * 0.25;
-    const float sway = uColor.b * (0.15 + 0.85 * gust * gust) + 0.04 * sin(uTime * 3.7 + r3 * kTwoPi);
     const float bend = up * along * tall;
     const float lean = 0.15 + 0.35 * r3;
     float3 position = root + float3(0.0, up * tall * (1.0 - 0.3 * along * (sway + lean * 0.5)), 0.0) +

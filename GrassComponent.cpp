@@ -33,6 +33,8 @@ constexpr int kCurvedCorners = 5;
 constexpr int kPlainRoles[kPlainCorners] = { 0, 1, 4 };          // base left, base right, tip
 constexpr int kCurvedRoles[kCurvedCorners] = { 0, 1, 2, 3, 4 };  // and the middle's left and right
 constexpr uint32_t kCurvedIndices[9] = { 0, 1, 3, 0, 3, 2, 2, 3, 4 };
+// The most corners 16-bit indices reach.
+constexpr uint32_t kNarrowMost = 65535;
 // Where grass.shader has straightened the curved blades, as a share of
 // kAllStand of the radius: grass.shader's kCurvedTo.
 constexpr float kCurvedTo = 0.75f;
@@ -59,10 +61,8 @@ constexpr float kGrowsFully = 0.6f;
 // runs of indices: the ones round the camera and a slice of each ring.
 constexpr float kBlockMetres[kRings] = { 2.0f, 4.5f, 9.0f };
 constexpr float kNearBlocks = 1.5f;
-// How close to a cell's edge, in cells, the camera's cell counts as either
-// side's (ChooseStanding), and how much less grass than a tuft's place in
-// the queue still counts as growing: grass.shader has the last word on both.
-constexpr float kCellSlack = 0.001f;
+// How much less grass than a tuft's place in the queue still counts as
+// growing (ChooseStanding): grass.shader has the last word.
 constexpr float kGrowSlack = 0.004f;
 // How far a blade reaches past its tuft's cell, as grass.shader stands it:
 // its blades' widest and tallest (kWidest, kTallest), a blade's tallest share
@@ -103,6 +103,40 @@ template <typename T>
 uint64_t MixValue(uint64_t hash, const T& value)
 {
     return Mix(hash, &value, sizeof(value));
+}
+
+/// The standing tufts' triangles, as indices of either width: `kinds` says of
+/// each tuft, one after another, its ring (the low two bits) and whether its
+/// blades are curved (bit 2). Returns how many indices.
+template <typename Index>
+uint32_t WriteIndices(Index* out, const uint8_t* kinds, uint32_t tufts, const int* bladesOf)
+{
+    uint32_t at = 0;
+    uint32_t first = 0;
+    for (uint32_t t = 0; t < tufts; ++t)
+    {
+        const bool curved = (kinds[t] & 4) != 0;
+        const uint32_t blades = static_cast<uint32_t>(bladesOf[kinds[t] & 3]);
+        for (uint32_t blade = 0; blade < blades; ++blade)
+        {
+            if (curved)
+            {
+                for (uint32_t corner : kCurvedIndices)
+                {
+                    out[at++] = static_cast<Index>(first + corner);
+                }
+                first += kCurvedCorners;
+            }
+            else
+            {
+                out[at++] = static_cast<Index>(first);
+                out[at++] = static_cast<Index>(first + 1);
+                out[at++] = static_cast<Index>(first + 2);
+                first += kPlainCorners;
+            }
+        }
+    }
+    return at;
 }
 
 /// The Terrain the grass grows on: its parent's, else the scene's first.
@@ -485,96 +519,60 @@ bool GrassComponent::BuildMesh()
         corners += static_cast<size_t>(bladesOf(tuft.ring)) * (tuft.curved ? kCurvedCorners : kPlainCorners);
         indices += static_cast<size_t>(bladesOf(tuft.ring)) * (tuft.curved ? 9 : 3);
     }
-    // The tufts that stand at once are a share of them all: fewer the
-    // further out, and only those the view sees. Half of the mesh holds
-    // them; a view that sees more draws the blocks whole (ChooseStanding).
-    if (!m_Vertices.Allocate(corners, Deki::Memory::External) || !m_Indices.Allocate(indices, Deki::Memory::External) ||
-        !m_Blocks.Allocate(gathered.size(), Deki::Memory::External) ||
+    // Room for every tuft's corners, though a view is handed only those of
+    // the tufts that stand in it (ChooseStanding): a fraction. Indices as
+    // narrow as the corners ever need.
+    const size_t indexBytes = corners > kNarrowMost ? 4 : 2;
+    if (!m_Blocks.Allocate(gathered.size(), Deki::Memory::External) ||
         !m_SeenBlocks.Allocate(gathered.size(), Deki::Memory::External) ||
         !m_Tufts.Allocate(tufts.size(), Deki::Memory::External) ||
-        !m_StandingVertices.Allocate(corners / 2 + kCurvedCorners, Deki::Memory::External) ||
-        !m_StandingIndices.Allocate(indices / 2 + 9, Deki::Memory::External))
+        !m_Kinds.Allocate(tufts.size(), Deki::Memory::External) ||
+        !m_Corners.Allocate(corners, Deki::Memory::External) ||
+        !m_Indices.Allocate(indices * indexBytes, Deki::Memory::External))
     {
         return false;
     }
-    for (int ring = 0; ring < kRings; ++ring)
-    {
-        m_BladesOf[ring] = bladesOf(ring);
-    }
-    Deki3D::VertexPNTC* vertex = m_Vertices.Data();
-    uint32_t* index = m_Indices.Data();
-    uint32_t next = 0;
-    // What every corner carries: its tuft's cell and ring (position), the
-    // ground's measures (normal), which blade and which corner of it (uv), and
-    // the blades a tuft in each ring (red, green, blue), so a blade the next
-    // ring has not got thins out before it.
-    const Deki::Vector3 ground(m_Size, m_Lowest, m_Range);
-    const uint32_t colour = 0xFF000000u | static_cast<uint32_t>(bladesOf(0)) | static_cast<uint32_t>(bladesOf(1)) << 8 |
-                            static_cast<uint32_t>(bladesOf(2)) << 16;
     uint32_t bladeCount = 0;
-    uint32_t indexAt = 0;
     uint32_t tuftAt = 0;
     for (size_t b = 0; b < gathered.size(); ++b)
     {
         Block& block = m_Blocks[b];
         block = gathered[b].block;
-        block.firstIndex = indexAt;
         block.firstTuft = tuftAt;
         block.tuftCount = static_cast<uint32_t>(gathered[b].count);
         for (size_t t = gathered[b].first; t < gathered[b].first + gathered[b].count; ++t)
         {
             const Tuft& tuft = tufts[t];
-            const int count = bladesOf(tuft.ring);
             GrassComponent::Tuft& kept = m_Tufts[tuftAt++];
             kept.i = static_cast<int16_t>(tuft.i);
             kept.j = static_cast<int16_t>(tuft.j);
             kept.ring = static_cast<uint8_t>(tuft.ring);
             kept.curved = tuft.curved ? 1 : 0;
-            kept.firstVertex = next;
-            for (int blade = 0; blade < count; ++blade)
-            {
-                const uint32_t first = next;
-                const int cornerCount = tuft.curved ? kCurvedCorners : kPlainCorners;
-                const int* roles = tuft.curved ? kCurvedRoles : kPlainRoles;
-                for (int c = 0; c < cornerCount; ++c)
-                {
-                    Deki3D::VertexPNTC& v = vertex[next++];
-                    v.position = Deki::Vector3(static_cast<float>(tuft.i), static_cast<float>(tuft.ring),
-                                               static_cast<float>(tuft.j));
-                    v.normal = ground;
-                    v.u = static_cast<float>(blade);
-                    v.v = static_cast<float>(roles[c]);
-                    v.color = colour;
-                }
-                if (tuft.curved)
-                {
-                    for (uint32_t corner : kCurvedIndices)
-                    {
-                        *index++ = first + corner;
-                    }
-                    indexAt += 9;
-                }
-                else
-                {
-                    *index++ = first;
-                    *index++ = first + 1;
-                    *index++ = first + 2;
-                    indexAt += 3;
-                }
-            }
-            bladeCount += static_cast<uint32_t>(count);
+            bladeCount += static_cast<uint32_t>(bladesOf(tuft.ring));
         }
-        block.indexCount = indexAt - block.firstIndex;
+    }
+    for (int ring = 0; ring < kRings; ++ring)
+    {
+        m_BladesOf[ring] = bladesOf(ring);
     }
     m_IndexCount = static_cast<uint32_t>(indices);
     m_Blades = bladeCount;
-    m_Mesh.vertices = m_Vertices.Data();
-    m_Mesh.vertexCount = static_cast<uint32_t>(corners);
+
+    // A corner is three numbers (GrassStand.h's CornerOf), and what every
+    // corner shares is said once: the ground's measures as the normal, and
+    // the blades a tuft in each ring as the colour (red, green, blue), so a
+    // blade the next ring has not got thins out before it.
+    m_Mesh = Deki3D::Mesh3D{};
+    m_Mesh.layout.stride = static_cast<uint16_t>(sizeof(Deki::Vector3));
+    m_Mesh.layout.positionOffset = 0;
+    m_Mesh.sharedNormal = Deki::Vector3(m_Size, m_Lowest, m_Range);
+    m_Mesh.sharedColor = 0xFF000000u | static_cast<uint32_t>(bladesOf(0)) | static_cast<uint32_t>(bladesOf(1)) << 8 |
+                         static_cast<uint32_t>(bladesOf(2)) << 16;
+    m_Mesh.vertices = m_Corners.Data();
     m_Mesh.indices = m_Indices.Data();
-    m_Mesh.indexCount = m_IndexCount;
-    m_Part.firstIndex = 0;
-    m_Part.indexCount = m_IndexCount;
-    m_Mesh.revision = Deki3D::NextRevision();
+    m_Part = Deki3D::Submesh3D{};
+    m_Mesh.submeshes = &m_Part;
+    m_Mesh.submeshCount = 1;
     return true;
 }
 
@@ -656,9 +654,6 @@ const Deki3D::Mesh3D* GrassComponent::ProvideMesh()
         }
         m_MeshKey = meshKey;
     }
-    // All of it, to whoever asks without a view.
-    m_Mesh.submeshes = &m_Part;
-    m_Mesh.submeshCount = 1;
     SetUpMesh();
     if (wind > 0.0f)
     {
@@ -679,13 +674,7 @@ const Deki3D::Mesh3D* GrassComponent::ProvideMeshSeen(const Deki3D::MeshView& vi
         m_Mesh.boundsMax =
             Deki::Vector3(view.eye.x + reach, m_Lowest + m_Range + height * 1.5f + 1.0f, view.eye.z + reach);
         FindSeenBlocks(view);
-        if (ChooseStanding(view))
-        {
-            m_Standing.boundsMin = m_Mesh.boundsMin;
-            m_Standing.boundsMax = m_Mesh.boundsMax;
-            return &m_Standing;
-        }
-        ChooseParts();
+        ChooseStanding(view);
     }
     return mesh;
 }
@@ -698,6 +687,7 @@ void GrassComponent::FindSeenBlocks(const Deki3D::MeshView& view)
     const float fine = std::max(spacing, 0.05f);
     float reach[kRings];
     float top = 0.0f;
+    const float widest = 0.55f * fine * kRingCells[kRings - 1];  // how far from its middle a tuft's blades stand
     for (int ring = 0; ring < kRings; ++ring)
     {
         // How far apart the tufts that stand are, at most, where this ring
@@ -707,7 +697,8 @@ void GrassComponent::FindSeenBlocks(const Deki3D::MeshView& view)
         const float apart = kRingCells[std::min(ring + 1, kRings - 1)];
         const float ringTall = 1.0f + (kTallest - 1.0f) * (apart - 1.0f) / (kRingCells[kRings - 1] - 1.0f);
         const float tallest = std::max(height, 0.01f) * ringTall * kTallestShare;
-        reach[ring] = 0.55f * fine * kRingCells[kRings - 1] + tallest * kTipReach + width * kWidest * 0.6f;
+        m_Past[ring] = tallest * kTipReach + width * kWidest * 0.6f;
+        reach[ring] = widest + m_Past[ring];
         top = std::max(top, tallest);
     }
     // The ground's lowest and highest under a box, from the squares it
@@ -739,7 +730,7 @@ void GrassComponent::FindSeenBlocks(const Deki3D::MeshView& view)
     m_SeenCount = 0;
     for (size_t b = 0; b < m_Blocks.Count(); ++b)
     {
-        const Block& block = m_Blocks[b];
+        Block& block = m_Blocks[b];
         const float cell = fine * kRingCells[block.ring];
         const float cellX = std::floor(view.eye.x / cell);
         const float cellZ = std::floor(view.eye.z / cell);
@@ -751,87 +742,39 @@ void GrassComponent::FindSeenBlocks(const Deki3D::MeshView& view)
         groundUnder(lo, hi, lo.y, hi.y);
         lo.y -= 0.1f;
         hi.y += top + 0.1f;
-        if (block.indexCount != 0 && BoxSeen(lo, hi, view.toClip))
+        if (block.tuftCount != 0 && BoxSeen(lo, hi, view.toClip))
         {
+            block.low = lo.y;
+            block.high = hi.y;
             m_SeenBlocks[m_SeenCount++] = static_cast<uint32_t>(b);
         }
     }
 }
 
-// The blocks seen as runs of the mesh's indices: every tuft of them, for the
-// GPU to find the ones that stand. For a view that sees more tufts standing
-// than ChooseStanding has room for.
-void GrassComponent::ChooseParts()
+// The mesh a view is handed: the corners of the tufts that stand in the
+// blocks it sees and are in it themselves (GrassStand.h), made anew, a tuft
+// after another. A corner says which tuft of the world it is of and which
+// corner of which blade; grass.shader stands it. None when nothing stands.
+void GrassComponent::ChooseStanding(const Deki3D::MeshView& view)
 {
-    uint16_t parts = 0;
-    for (uint32_t seen = 0; seen < m_SeenCount; ++seen)
-    {
-        const Block& block = m_Blocks[m_SeenBlocks[seen]];
-        Deki3D::Submesh3D* last = parts > 0 ? &m_Seen[parts - 1] : nullptr;
-        if (last && last->firstIndex + last->indexCount == block.firstIndex)
-        {
-            last->indexCount += block.indexCount;
-        }
-        else if (parts < kMostParts)
-        {
-            m_Seen[parts] = Deki3D::Submesh3D{};
-            m_Seen[parts].firstIndex = block.firstIndex;
-            m_Seen[parts].indexCount = block.indexCount;
-            ++parts;
-        }
-        else
-        {
-            // Too many runs: the last takes this block and those between.
-            last->indexCount = block.firstIndex + block.indexCount - last->firstIndex;
-        }
-    }
-    if (parts == 0)
-    {
-        // None seen: one empty part, as no parts at all would draw the whole.
-        m_Seen[0] = Deki3D::Submesh3D{};
-        parts = 1;
-    }
-    m_Mesh.submeshes = m_Seen;
-    m_Mesh.submeshCount = parts;
-}
-
-// The tufts that stand in the blocks seen (GrassStand.h), their corners
-// copied out of the mesh one after another: what the GPU is given to draw.
-// False when none stands, or more than there is room for: ChooseParts draws
-// the blocks then.
-bool GrassComponent::ChooseStanding(const Deki3D::MeshView& view)
-{
+    m_Mesh.vertexCount = 0;
+    m_Mesh.indexCount = 0;
+    m_Part.indexCount = 0;
     const size_t texels = static_cast<size_t>(kField) * kField;
     if (m_SeenCount == 0 || m_FieldPixels.Count() < texels * 4 || !(m_Size > 0.0f))
     {
-        return false;
+        return;
     }
     const float fine = std::max(spacing, 0.05f);
     const float far = std::max(radius, 1.0f);
-    // The camera's cell in each ring's grid, as grass.shader works it out.
-    // Right at a cell's edge the two may round to either side: there a
-    // tuft's place counts for both cells.
-    struct Cells
-    {
-        int32_t x[2];
-        int32_t z[2];
-        int xs;
-        int zs;
-    };
-    Cells cells[kRings];
-    const auto cellsOf = [](float at, int32_t* out)
-    {
-        out[0] = static_cast<int32_t>(std::floor(at));
-        const int32_t above = static_cast<int32_t>(std::floor(at + kCellSlack));
-        const int32_t below = static_cast<int32_t>(std::floor(at - kCellSlack));
-        out[1] = above != out[0] ? above : below;
-        return out[1] != out[0] ? 2 : 1;
-    };
+    // The camera's cell in each ring's grid: a ring's tufts are round it.
+    int32_t cellX[kRings];
+    int32_t cellZ[kRings];
     for (int ring = 0; ring < kRings; ++ring)
     {
         const float cell = fine * kRingCells[ring];
-        cells[ring].xs = cellsOf(view.eye.x / cell, cells[ring].x);
-        cells[ring].zs = cellsOf(view.eye.z / cell, cells[ring].z);
+        cellX[ring] = static_cast<int32_t>(std::floor(view.eye.x / cell));
+        cellZ[ring] = static_cast<int32_t>(std::floor(view.eye.z / cell));
     }
     // Whether any grass grows within the tuft's reach for its place in the
     // queue (grass.shader: a blade grows where the field's blue is over it):
@@ -860,79 +803,51 @@ bool GrassComponent::ChooseStanding(const Deki3D::MeshView& view)
         }
         return tuft.queue <= static_cast<float>(most) * (1.0f / 255.0f) + kGrowSlack;
     };
-    Deki3D::VertexPNTC* vertices = m_StandingVertices.Data();
-    uint32_t* indices = m_StandingIndices.Data();
-    uint32_t vertexAt = 0;
-    uint32_t indexAt = 0;
+    const ViewSides sides = SidesOf(&view.toClip.m[0][0]);
+    Deki::Vector3* corner = m_Corners.Data();
+    uint8_t* kinds = m_Kinds.Data();
+    uint32_t tufts = 0;
     for (uint32_t seen = 0; seen < m_SeenCount; ++seen)
     {
         const Block& block = m_Blocks[m_SeenBlocks[seen]];
-        const Cells& here = cells[block.ring];
+        // The block's ground and its blades above it, for its tufts' boxes.
+        const float middle = (block.low + block.high) * 0.5f;
+        const float upright = (block.high - block.low) * 0.5f;
+        const float past = m_Past[block.ring];
+        const uint32_t blades = static_cast<uint32_t>(m_BladesOf[block.ring]);
         for (uint32_t t = block.firstTuft; t < block.firstTuft + block.tuftCount; ++t)
         {
             const Tuft& tuft = m_Tufts[t];
-            bool stands = false;
-            for (int a = 0; a < here.xs && !stands; ++a)
-            {
-                for (int b = 0; b < here.zs && !stands; ++b)
-                {
-                    StandingTuft at;
-                    stands = TuftStands(tuft.ring, here.x[a] + tuft.i, here.z[b] + tuft.j, view.eye.x, view.eye.z, fine,
-                                        far, at) &&
-                             grows(at);
-                }
-            }
-            if (!stands)
+            StandingTuft at;
+            if (!TuftStands(tuft.ring, cellX[tuft.ring] + tuft.i, cellZ[tuft.ring] + tuft.j, view.eye.x, view.eye.z,
+                            fine, far, at) ||
+                !grows(at) || !BoxInView(sides, at.x, middle, at.z, at.reach + past, upright))
             {
                 continue;
             }
-            const uint32_t blades = static_cast<uint32_t>(m_BladesOf[tuft.ring]);
-            const uint32_t bladeCorners = tuft.curved ? kCurvedCorners : kPlainCorners;
-            const uint32_t bladeIndices = tuft.curved ? 9u : 3u;
-            if (vertexAt + blades * bladeCorners > m_StandingVertices.Count() ||
-                indexAt + blades * bladeIndices > m_StandingIndices.Count())
-            {
-                return false;
-            }
-            std::memcpy(vertices + vertexAt, m_Vertices.Data() + tuft.firstVertex,
-                        static_cast<size_t>(blades) * bladeCorners * sizeof(Deki3D::VertexPNTC));
+            const int cornerCount = tuft.curved ? kCurvedCorners : kPlainCorners;
+            const int* roles = tuft.curved ? kCurvedRoles : kPlainRoles;
+            const float x = static_cast<float>(at.cellX);
+            const float z = static_cast<float>(at.cellZ);
             for (uint32_t blade = 0; blade < blades; ++blade)
             {
-                const uint32_t first = vertexAt + blade * bladeCorners;
-                if (tuft.curved)
+                for (int c = 0; c < cornerCount; ++c)
                 {
-                    for (uint32_t corner : kCurvedIndices)
-                    {
-                        indices[indexAt++] = first + corner;
-                    }
-                }
-                else
-                {
-                    indices[indexAt++] = first;
-                    indices[indexAt++] = first + 1;
-                    indices[indexAt++] = first + 2;
+                    *corner++ = Deki::Vector3(x, CornerOf(tuft.ring, at.kept, static_cast<int>(blade), roles[c]), z);
                 }
             }
-            vertexAt += blades * bladeCorners;
+            kinds[tufts++] = static_cast<uint8_t>(tuft.ring | (tuft.curved ? 4 : 0));
         }
     }
-    if (indexAt == 0)
-    {
-        m_SeenCount = 0;
-        return false;
-    }
-    m_Standing.layout = m_Mesh.layout;
-    m_Standing.indexBytes = m_Mesh.indexBytes;
-    m_Standing.vertices = vertices;
-    m_Standing.vertexCount = vertexAt;
-    m_Standing.indices = indices;
-    m_Standing.indexCount = indexAt;
-    m_Standing.revision = 0;
-    m_StandingPart = Deki3D::Submesh3D{};
-    m_StandingPart.indexCount = indexAt;
-    m_Standing.submeshes = &m_StandingPart;
-    m_Standing.submeshCount = 1;
-    return true;
+    const uint32_t corners = static_cast<uint32_t>(corner - m_Corners.Data());
+    const bool narrow = corners <= kNarrowMost;
+    const uint32_t indices =
+        narrow ? WriteIndices(reinterpret_cast<uint16_t*>(m_Indices.Data()), kinds, tufts, m_BladesOf)
+               : WriteIndices(reinterpret_cast<uint32_t*>(m_Indices.Data()), kinds, tufts, m_BladesOf);
+    m_Mesh.vertexCount = corners;
+    m_Mesh.indexCount = indices;
+    m_Mesh.indexBytes = narrow ? 2 : 4;
+    m_Part.indexCount = indices;
 }
 
 const Deki3D::Material3D* GrassComponent::ProvideMaterials(uint16_t& outCount)

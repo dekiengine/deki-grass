@@ -210,3 +210,88 @@ TEST(GrassStand, NoneStandsPastTheRadius)
     }
     EXPECT_GT(inside, 1000);
 }
+
+// A tuft is known by its cell on the nearest ring's grid, whichever ring
+// draws it: where it stands is in that cell.
+TEST(GrassStand, ATuftSaysItsCellInTheWorld)
+{
+    for (int ring = 0; ring < kRings; ++ring)
+    {
+        for (int z = -30; z <= 30; ++z)
+        {
+            for (int x = -30; x <= 30; ++x)
+            {
+                StandingTuft tuft;
+                TuftStands(ring, x, z, kEyeX, kEyeZ, kFine, kRadius, tuft);
+                EXPECT_EQ(tuft.cellX, static_cast<int32_t>(std::floor(tuft.x / kFine)));
+                EXPECT_EQ(tuft.cellZ, static_cast<int32_t>(std::floor(tuft.z / kFine)));
+                EXPECT_GE(tuft.kept, ring);
+                EXPECT_LE(tuft.kept, 2);
+            }
+        }
+    }
+}
+
+// grass.shader takes a corner apart by its bits; every corner comes back.
+TEST(GrassStand, ACornerHoldsItsRingKeptBladeAndRole)
+{
+    for (int ring = 0; ring < kRings; ++ring)
+    {
+        for (int kept = 0; kept <= 2; ++kept)
+        {
+            for (int blade = 0; blade < 12; ++blade)
+            {
+                for (int role = 0; role <= 4; ++role)
+                {
+                    const uint32_t corner = static_cast<uint32_t>(CornerOf(ring, kept, blade, role) + 0.5f);
+                    EXPECT_EQ(static_cast<int>(corner & 3u), ring);
+                    EXPECT_EQ(static_cast<int>((corner >> 2u) & 3u), kept);
+                    EXPECT_EQ(static_cast<int>((corner >> 4u) & 15u), blade);
+                    EXPECT_EQ(static_cast<int>(corner >> 8u), role);
+                }
+            }
+        }
+    }
+}
+
+namespace
+{
+
+// A view from the origin down -z, a right angle wide and tall, from 0.1 to
+// 100 away: a point (x, y, z) is in it while |x| and |y| are under -z.
+ViewSides SquareView()
+{
+    float toClip[16] = {};
+    toClip[0 * 4 + 0] = 1.0f;
+    toClip[1 * 4 + 1] = 1.0f;
+    toClip[2 * 4 + 2] = -(100.0f + 0.1f) / (100.0f - 0.1f);
+    toClip[2 * 4 + 3] = -1.0f;
+    toClip[3 * 4 + 2] = -2.0f * 100.0f * 0.1f / (100.0f - 0.1f);
+    return SidesOf(toClip);
+}
+
+}  // namespace
+
+TEST(GrassStand, ABoxInTheViewIsInView)
+{
+    const ViewSides view = SquareView();
+    EXPECT_TRUE(BoxInView(view, 0.0f, 0.0f, -10.0f, 0.1f, 0.1f));
+    EXPECT_TRUE(BoxInView(view, 9.0f, 0.0f, -10.0f, 0.1f, 0.1f));
+    EXPECT_TRUE(BoxInView(view, 0.0f, -9.0f, -10.0f, 0.1f, 0.1f));
+    // Its middle outside, a part of it inside.
+    EXPECT_TRUE(BoxInView(view, 10.5f, 0.0f, -10.0f, 1.0f, 0.1f));
+    EXPECT_TRUE(BoxInView(view, 0.0f, 10.5f, -10.0f, 0.1f, 1.0f));
+    EXPECT_TRUE(BoxInView(view, 0.0f, 0.0f, 0.5f, 1.0f, 0.1f));
+}
+
+TEST(GrassStand, ABoxBeyondASideIsNot)
+{
+    const ViewSides view = SquareView();
+    EXPECT_FALSE(BoxInView(view, 12.0f, 0.0f, -10.0f, 0.5f, 0.5f));   // right
+    EXPECT_FALSE(BoxInView(view, -12.0f, 0.0f, -10.0f, 0.5f, 0.5f));  // left
+    EXPECT_FALSE(BoxInView(view, 0.0f, 12.0f, -10.0f, 0.5f, 0.5f));   // above
+    EXPECT_FALSE(BoxInView(view, 0.0f, -12.0f, -10.0f, 0.5f, 0.5f));  // below
+    EXPECT_FALSE(BoxInView(view, 0.0f, 0.0f, 5.0f, 0.5f, 0.5f));      // behind
+    // Tall does not make it wide: upright reaches up and down only.
+    EXPECT_FALSE(BoxInView(view, 12.0f, 0.0f, -10.0f, 0.5f, 1.5f));
+}

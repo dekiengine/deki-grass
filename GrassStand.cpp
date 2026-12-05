@@ -118,6 +118,9 @@ bool TuftStands(int ring, int32_t cellX, int32_t cellZ, float eyeX, float eyeZ, 
     {
         kept = Keeps(FloorDiv(cellX, across1), FloorDiv(cellZ, across1), 2, across2) ? 2 : 1;
     }
+    out.cellX = cellX;
+    out.cellZ = cellZ;
+    out.kept = kept;
     const Bits tuft = Pcg2(static_cast<uint32_t>(cellX), static_cast<uint32_t>(cellZ));
     out.x = (static_cast<float>(cellX) + ByteOf(tuft.x, 0u)) * fine;
     out.z = (static_cast<float>(cellZ) + ByteOf(tuft.x, 1u)) * fine;
@@ -146,6 +149,44 @@ bool TuftStands(int ring, int32_t cellX, int32_t cellZ, float eyeX, float eyeZ, 
     const float turnOf = HighHalf(tuft.y);
     const float place = kept >= 2 ? 0.0f : (kept >= 1 ? Lerp(lastFew, lastAll, turnOf) : Lerp(lastAll, 1.0f, turnOf));
     return !(place > 0.0f && standing * (1.0f + kThinSlack) <= place);
+}
+
+float CornerOf(int ring, int kept, int blade, int role)
+{
+    // Two bits, two bits, four bits, and the rest: a float holds it whole.
+    return static_cast<float>(ring | kept << 2 | blade << 4 | role << 8);
+}
+
+ViewSides SidesOf(const float* toClip)
+{
+    // A point is in view while its clip x, y and z are between -w and w: w
+    // plus or minus a row of the matrix, as a plane.
+    const auto row = [&](int r, int c) { return toClip[c * 4 + r]; };
+    const int rows[5] = { 0, 0, 1, 1, 2 };
+    const float signs[5] = { 1.0f, -1.0f, 1.0f, -1.0f, 1.0f };
+    ViewSides sides;
+    for (int s = 0; s < 5; ++s)
+    {
+        for (int c = 0; c < 4; ++c)
+        {
+            sides.side[s][c] = row(3, c) + signs[s] * row(rows[s], c);
+        }
+    }
+    return sides;
+}
+
+bool BoxInView(const ViewSides& sides, float x, float y, float z, float level, float upright)
+{
+    for (const float* side : sides.side)
+    {
+        // The box's corner furthest into the side is this far past its middle.
+        const float reach = level * (std::fabs(side[0]) + std::fabs(side[2])) + upright * std::fabs(side[1]);
+        if (side[0] * x + side[1] * y + side[2] * z + side[3] + reach < 0.0f)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace DekiGrass
