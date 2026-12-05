@@ -3,7 +3,7 @@
 Notable changes to `deki-grass`. Engine and editor changes are in the
 [engine changelog](https://github.com/dekiengine/deki-engine/blob/master/CHANGELOG.md).
 
-## Unreleased
+## 0.50.0
 
 ### Added
 - **Grass.** A component that grows mesh grass on the Terrain in rings of
