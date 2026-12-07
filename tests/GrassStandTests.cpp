@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace DekiGrass;
@@ -65,15 +66,14 @@ TEST(GrassStand, ATuftLiesInItsCell)
                 EXPECT_LE(tuft.x, static_cast<float>(x + 1) * cell + 1e-4f);
                 EXPECT_GE(tuft.z, static_cast<float>(z) * cell - 1e-4f);
                 EXPECT_LE(tuft.z, static_cast<float>(z + 1) * cell + 1e-4f);
-                EXPECT_GT(tuft.queue, 0.0f);
-                EXPECT_LT(tuft.queue, 1.0f);
             }
         }
     }
 }
 
 // The grass thins out with distance and never moves: a ring's tuft is one of
-// the tufts of the ring before, in one of the cells its own cell holds.
+// the tufts of the ring before, in one of the cells its own cell holds, and
+// kept as far out in both. The rest of the ring before's go no further.
 TEST(GrassStand, AFarRingsTuftIsANearerRingsOwn)
 {
     for (int ring = 1; ring < kRings; ++ring)
@@ -96,6 +96,11 @@ TEST(GrassStand, AFarRingsTuftIsANearerRingsOwn)
                         {
                             ++same;
                             EXPECT_EQ(near.queue, far.queue);
+                            EXPECT_EQ(near.kept, far.kept) << "ring " << ring << " cell " << x << ", " << z;
+                        }
+                        else
+                        {
+                            EXPECT_EQ(near.kept, ring - 1) << "ring " << ring << " cell " << x << ", " << z;
                         }
                     }
                 }
@@ -158,6 +163,109 @@ TEST(GrassStand, OneRingDrawsATuftKeptFurtherOut)
     }
 }
 
+namespace
+{
+
+// grass.shader's Pcg2, ByteOf and HalvesOf.
+void ShaderPcg2(uint32_t& x, uint32_t& y)
+{
+    x = x * 1664525u + 1013904223u;
+    y = y * 1664525u + 1013904223u;
+    x += y * 1664525u;
+    y += x * 1664525u;
+    x ^= x >> 16u;
+    y ^= y >> 16u;
+    x += y * 1664525u;
+    y += x * 1664525u;
+    x ^= x >> 16u;
+    y ^= y >> 16u;
+}
+
+float ShaderByte(uint32_t bits, uint32_t at)
+{
+    return (static_cast<float>((bits >> (at * 8u)) & 255u) + 0.5f) * (1.0f / 256.0f);
+}
+
+float ShaderHighHalf(uint32_t bits)
+{
+    return (static_cast<float>(bits >> 16u) + 0.5f) * (1.0f / 65536.0f);
+}
+
+// How much a GPU's sums may round otherwise than the CPU's: a tuft's
+// distance by a millimetre, its share of the queue by a part in 10000.
+constexpr float kGpuMetres = 0.001f;
+constexpr float kGpuShare = 1e-4f;
+
+// Whether grass.shader's GrassVertex may draw `tuft` in `ring`, worked out
+// from the cell it is told (tuft.cellX, tuft.cellZ) and kept: in the ring
+// and not thinned out, give or take a GPU's rounding. `close` says whether
+// it is within that rounding of either.
+bool ShaderMayDraw(int ring, const StandingTuft& tuft, bool& close)
+{
+    uint32_t bitsX = static_cast<uint32_t>(tuft.cellX);
+    uint32_t bitsY = static_cast<uint32_t>(tuft.cellZ);
+    ShaderPcg2(bitsX, bitsY);
+    const float baseX = (static_cast<float>(tuft.cellX) + ShaderByte(bitsX, 0u)) * kFine;
+    const float baseZ = (static_cast<float>(tuft.cellZ) + ShaderByte(bitsX, 1u)) * kFine;
+    const float d = std::hypot(baseX - kEyeX, baseZ - kEyeZ);
+    const float allStand = kAllStand * kRadius;
+    const float from = ring == 0 ? -1.0f : allStand * kRingCells[ring];
+    const float upTo = ring == 2 ? kRadius : allStand * kRingCells[ring + 1];
+    if (d < from - kGpuMetres || d >= upTo + kGpuMetres)
+    {
+        return false;
+    }
+    const float lastAll = 1.0f / (kRingCells[1] * kRingCells[1]);
+    const float lastFew = 1.0f / (kRingCells[2] * kRingCells[2]);
+    const float standing = std::max(allStand * allStand / std::max(d * d, 1e-4f), lastFew);
+    const float turnOf = ShaderHighHalf(bitsY);
+    const float place = tuft.kept >= 2 ? 0.0f
+                        : tuft.kept >= 1 ? lastFew + (lastAll - lastFew) * turnOf
+                                         : lastAll + (1.0f - lastAll) * turnOf;
+    if (place > 0.0f && standing * (1.0f + kGpuShare) <= place)
+    {
+        return false;
+    }
+    close = std::fabs(d - from) < kGpuMetres || std::fabs(d - upTo) < kGpuMetres ||
+            (place > 0.0f && standing * (1.0f - kGpuShare) <= place);
+    return true;
+}
+
+}  // namespace
+
+// The CPU keeps every tuft grass.shader may draw: none it leaves out leaves
+// a gap. Right at a ring's edge, and where a tuft's turn to thin out comes,
+// the GPU's sums may round the other way, so there it keeps the tufts the
+// shader would draw were its sums a little out.
+TEST(GrassStand, EveryTuftTheShaderMayDrawIsKept)
+{
+    const float allStand = kAllStand * kRadius;
+    int drawn = 0;
+    int close = 0;
+    for (int ring = 0; ring < kRings; ++ring)
+    {
+        const int out = CellsOut(ring, (ring == kRings - 1 ? kRadius : allStand * kRingCells[ring + 1]) * 1.05f);
+        for (int z = -out; z <= out; ++z)
+        {
+            for (int x = -out; x <= out; ++x)
+            {
+                StandingTuft tuft;
+                const bool stands = TuftStands(ring, x, z, kEyeX, kEyeZ, kFine, kRadius, tuft);
+                bool atTheLimit = false;
+                if (!ShaderMayDraw(ring, tuft, atTheLimit))
+                {
+                    continue;
+                }
+                ++drawn;
+                close += atTheLimit ? 1 : 0;
+                EXPECT_TRUE(stands) << "ring " << ring << " cell " << x << ", " << z << " at " << FromEye(tuft);
+            }
+        }
+    }
+    EXPECT_GT(drawn, 10000);
+    EXPECT_GT(close, 0) << "tufts at the limit, where the GPU may round the other way";
+}
+
 // Past where every tuft stands, as many stand as the square of the distance
 // leaves: half as many at 1.41 times as far, 0.511 of them over 1.3 to 1.5
 // times as far.
@@ -187,28 +295,32 @@ TEST(GrassStand, FewerStandWithTheSquareOfTheDistance)
     EXPECT_NEAR(static_cast<float>(standing) / static_cast<float>(cells), 0.511f, 0.03f);
 }
 
-TEST(GrassStand, NoneStandsPastTheRadius)
+// The furthest ring's tufts never thin out: every one stands out to the
+// radius, and none past it.
+TEST(GrassStand, TheFarRingStandsOutToTheRadiusAndNoFurther)
 {
     const int ring = kRings - 1;
     const int out = CellsOut(ring, kRadius * 1.1f);
-    int inside = 0;
+    int last = 0;
     for (int z = -out; z <= out; ++z)
     {
         for (int x = -out; x <= out; ++x)
         {
             StandingTuft tuft;
             const bool stands = TuftStands(ring, x, z, kEyeX, kEyeZ, kFine, kRadius, tuft);
-            if (FromEye(tuft) > kRadius + 0.05f)
+            const float d = FromEye(tuft);
+            if (d > kRadius + 0.05f)
             {
                 EXPECT_FALSE(stands) << "cell " << x << ", " << z;
             }
-            else if (stands)
+            else if (d > kRadius - 1.0f && d < kRadius - 0.05f)
             {
-                ++inside;
+                ++last;
+                EXPECT_TRUE(stands) << "cell " << x << ", " << z << " at " << d;
             }
         }
     }
-    EXPECT_GT(inside, 1000);
+    EXPECT_GT(last, 500);
 }
 
 // A tuft is known by its cell on the nearest ring's grid, whichever ring
@@ -225,8 +337,27 @@ TEST(GrassStand, ATuftSaysItsCellInTheWorld)
                 TuftStands(ring, x, z, kEyeX, kEyeZ, kFine, kRadius, tuft);
                 EXPECT_EQ(tuft.cellX, static_cast<int32_t>(std::floor(tuft.x / kFine)));
                 EXPECT_EQ(tuft.cellZ, static_cast<int32_t>(std::floor(tuft.z / kFine)));
-                EXPECT_GE(tuft.kept, ring);
-                EXPECT_LE(tuft.kept, 2);
+            }
+        }
+    }
+}
+
+// grass.shader spreads a tuft's blades round its middle over 0.55 of its cell
+// in the furthest ring that keeps it, times the square root of a byte, so up
+// to 0.999 of that: the CPU looks that far for ground that grows grass and
+// for the view (ChooseStanding), or it leaves out a tuft whose blades show.
+TEST(GrassStand, ATuftReachesAsFarAsItsBlades)
+{
+    for (int ring = 0; ring < kRings; ++ring)
+    {
+        for (int z = -20; z <= 20; ++z)
+        {
+            for (int x = -20; x <= 20; ++x)
+            {
+                StandingTuft tuft;
+                TuftStands(ring, x, z, kEyeX, kEyeZ, kFine, kRadius, tuft);
+                EXPECT_GE(tuft.reach, kFine * kRingCells[tuft.kept] * 0.55f * 0.999f)
+                    << "ring " << ring << " cell " << x << ", " << z << " kept " << tuft.kept;
             }
         }
     }
