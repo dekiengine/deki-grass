@@ -8,10 +8,10 @@
 //
 // Which tuft of the world a ring's cell holds is worked out here alone, and
 // said in every corner (CornerOf). How far it is and whether it has thinned
-// out are the same sums as grass.shader's GrassVertex, in the same order, so
-// both agree on every tuft. Where a rounding could make them differ (a
-// distance right at an edge) a tuft counts as standing: the shader has the
-// last word.
+// out are the same sums as grass.shader's GrassVertex, in the same order
+// (GrassEquations.h), so both agree on every tuft. Where a rounding could
+// make them differ (a distance right at an edge) a tuft counts as standing:
+// the shader has the last word.
 
 #include "DekiGrassAPI.h"
 

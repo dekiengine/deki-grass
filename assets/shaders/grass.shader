@@ -65,7 +65,7 @@ static const float kComingTall = 0.85;
 static const float kMiddle = 0.55;
 static const float kMiddleShade = 0.82;
 // Where the curved blades have straightened, as a share of kAllStand of the
-// radius (GrassComponent.cpp's kCurvedTo): past it they have three corners.
+// radius (GrassEquations.h's kCurvedTo): past it they have three corners.
 static const float kCurvedTo = 0.75;
 static const float kTwoPi = 6.2831853;
 // How far a blade seen edge on turns to face the eye: pushed aside by this
@@ -138,7 +138,7 @@ Blade GrassVertex(VertexIn v)
 
     // The tuft, by its cell on the nearest ring's grid in the world. A cell
     // of a further ring holds whole cells of the ring before it and draws
-    // the tuft of one of them (GrassStand.cpp's Keeper), so a far tuft is
+    // the tuft of one of them (GrassEquations.h's Keeper), so a far tuft is
     // one that stood there close up, with the same blades: walking on, the
     // grass thins out or fills in, and never moves.
     const float2 cell = v.position.xz;

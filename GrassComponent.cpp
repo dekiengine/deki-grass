@@ -1,5 +1,6 @@
 #include "GrassComponent.h"
 
+#include "GrassEquations.h"
 #include "GrassStand.h"
 
 #include "deki-3d/Math3D.h"
@@ -18,12 +19,11 @@
 
 namespace DekiGrass
 {
+using namespace Equations;
+
 namespace
 {
 
-// The blades a tuft in each ring (GrassStand.h's kRingCells), as a share of
-// Blades: fewer in the far tufts.
-constexpr float kRingBlades[kRings] = { 1.0f, 0.8f, 0.6f };
 // Corners a blade: one triangle, base and tip; and close to the camera five,
 // three triangles that grass.shader bends into a curve (kCurvedRoles' middle
 // two), straightening as the blade gets further away until it is one triangle
@@ -35,9 +35,6 @@ constexpr int kCurvedRoles[kCurvedCorners] = { 0, 1, 2, 3, 4 };  // and the midd
 constexpr uint32_t kCurvedIndices[9] = { 0, 1, 3, 0, 3, 2, 2, 3, 4 };
 // The most corners 16-bit indices reach.
 constexpr uint32_t kNarrowMost = 65535;
-// Where grass.shader has straightened the curved blades, as a share of
-// kAllStand of the radius: grass.shader's kCurvedTo.
-constexpr float kCurvedTo = 0.75f;
 // The ground's picture for the GPU, a side.
 constexpr int kField = 512;
 // The field's texels a side of each square its lowest and highest ground are
@@ -48,12 +45,6 @@ constexpr int kSquares = kField / kSquareTexels;
 constexpr const char* kShaderUse = "grass";
 // This package's grass.shader (its GUID comes from its path in the package).
 constexpr const char* kShaderGuid = "ebf27cb6-efb3-7b1c-2384-d941b131cba8";
-// The layer's share below which no grass grows, and from which it grows in
-// full. Height Blend lets one layer cover another and leaves the covered one
-// a small share (on a beach painted part grass, up to a fifth): the ground
-// there shows only the other layer, so grass must not grow on it either.
-constexpr float kGrowsFrom = 0.3f;
-constexpr float kGrowsFully = 0.6f;
 // The blocks each ring is cut into, about this many metres across: only those
 // the camera sees are drawn. Smaller leaves out more and makes more runs to
 // draw. Blocks whose middle is within this many blocks of the camera's come
@@ -61,17 +52,6 @@ constexpr float kGrowsFully = 0.6f;
 // runs of indices: the ones round the camera and a slice of each ring.
 constexpr float kBlockMetres[kRings] = { 2.0f, 4.5f, 9.0f };
 constexpr float kNearBlocks = 1.5f;
-// How much less grass than a tuft's place in the queue still counts as
-// growing (ChooseStanding): grass.shader has the last word.
-constexpr float kGrowSlack = 0.004f;
-// How far a blade reaches past its tuft's cell, as grass.shader stands it:
-// its blades' widest and tallest (kWidest, kTallest), a blade's tallest share
-// of the height (its clump's 1.25, the patches' 1.4), and how far its tip
-// leans out (up to 0.5 of its height) and bends with the wind (up to 1.25).
-constexpr float kWidest = 1.6f;
-constexpr float kTallest = 1.1f;
-constexpr float kTallestShare = 1.25f * 1.4f;
-constexpr float kTipReach = 1.75f;
 
 /// True unless all eight corners of the box are beyond one side of the view.
 bool BoxSeen(const Deki::Vector3& lo, const Deki::Vector3& hi, const Deki::Mat4& toClip)
@@ -212,14 +192,6 @@ uint8_t Byte(float value)
     return static_cast<uint8_t>(std::lround(std::min(std::max(value, 0.0f), 1.0f) * 255.0f));
 }
 
-/// How much grass grows where its layer has `share` of the ground: none
-/// where the ground does not show the layer, all of it where it does.
-float GrowsFor(float share)
-{
-    const float t = std::min(std::max((share - kGrowsFrom) / (kGrowsFully - kGrowsFrom), 0.0f), 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-
 // The noise grass.shader reads (uTexture3): its side in texels, and its cells
 // a side for the patches (red, 3 m across over grass.shader's kNoiseRepeat of
 // 192 m) and for the gusts (green and blue, 12 m).
@@ -355,7 +327,7 @@ bool GrassComponent::BuildField(DekiTerrain::TerrainComponent& terrain)
         for (size_t at = 0; at < texels; ++at)
         {
             const float g = field[at * 4 + 2] / 255.0f;
-            const float own = std::min(std::max((g - 0.35f) / 0.5f, 0.0f), 1.0f);
+            const float own = BladesOwnColour(g);
             uint8_t* blade = colour + (at / kField * kField * 2 + kField + at % kField) * 4;
             for (int c = 0; c < 3; ++c)
             {
@@ -426,13 +398,11 @@ bool GrassComponent::BuildMesh()
         int ti, tj;   // its block, in blocks across the ring
         bool curved;  // its blades have five corners
     };
-    const auto bladesOf = [&](int ring)
-    { return std::max(1, static_cast<int>(std::lround(perTuft * kRingBlades[ring]))); };
+    const auto bladesOf = [&](int ring) { return BladesInRing(perTuft, ring); };
     std::vector<Tuft> tufts;
     int tileCells[kRings];
     // Where each ring hands the grass on to the next.
-    const auto handsOn = [&](int ring)
-    { return ring + 1 < kRings ? kAllStand * radius * kRingCells[ring + 1] : radius; };
+    const auto handsOn = [&](int ring) { return HandsOn(ring, radius); };
     for (int ring = 0; ring < kRings; ++ring)
     {
         const float cell = near * kRingCells[ring];
@@ -452,7 +422,7 @@ bool GrassComponent::BuildMesh()
                 {
                     // Curved out to where grass.shader has straightened them,
                     // wherever in its cell a tuft and the camera are.
-                    const bool curved = ring == 0 && d < kCurvedTo * kAllStand * radius + cell * 2.0f;
+                    const bool curved = ring == 0 && d < CurvedOutTo(radius) + cell * 2.0f;
                     tufts.push_back({ i, j, ring, tileOf(i), tileOf(j), curved });
                 }
             }
@@ -694,10 +664,8 @@ void GrassComponent::FindSeenBlocks(const Deki3D::MeshView& view)
         // draws (grass.shader's `apart`): the blades are widened and made
         // taller by it. They spread over the furthest ring's cell at most
         // (grass.shader's `spread`, for a tuft kept out to the radius).
-        const float apart = kRingCells[std::min(ring + 1, kRings - 1)];
-        const float ringTall = 1.0f + (kTallest - 1.0f) * (apart - 1.0f) / (kRingCells[kRings - 1] - 1.0f);
-        const float tallest = std::max(height, 0.01f) * ringTall * kTallestShare;
-        m_Past[ring] = tallest * kTipReach + width * kWidest * 0.6f;
+        const float tallest = TallestBlade(std::max(height, 0.01f), MostApart(ring));
+        m_Past[ring] = BladePast(tallest, width);
         reach[ring] = widest + m_Past[ring];
         top = std::max(top, tallest);
     }
@@ -801,7 +769,7 @@ void GrassComponent::ChooseStanding(const Deki3D::MeshView& view)
                 most = std::max(most, field[(static_cast<size_t>(z) * kField + x) * 4 + 2]);
             }
         }
-        return tuft.queue <= static_cast<float>(most) * (1.0f / 255.0f) + kGrowSlack;
+        return Grows(tuft.queue, static_cast<float>(most) * (1.0f / 255.0f), kGrowSlack);
     };
     const ViewSides sides = SidesOf(&view.toClip.m[0][0]);
     Deki::Vector3* corner = m_Corners.Data();
