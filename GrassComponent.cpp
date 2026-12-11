@@ -632,9 +632,8 @@ const Deki3D::Mesh3D* GrassComponent::ProvideMesh()
     return &m_Mesh;
 }
 
-const Deki3D::Mesh3D* GrassComponent::ProvideMeshSeen(const Deki3D::MeshView& view, float pixelsAcross)
+const Deki3D::Mesh3D* GrassComponent::ProvideMeshSeen(const Deki3D::MeshView& view, [[maybe_unused]] float pixelsAcross)
 {
-    (void)pixelsAcross;
     const Deki3D::Mesh3D* mesh = ProvideMesh();
     if (mesh)
     {
